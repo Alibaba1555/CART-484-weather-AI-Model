@@ -1,4 +1,118 @@
-# CART 484 Accessible Weather Station — Version 3.0
+# CART 484 Accessible Weather Station — Version 4.0
+
+## What's new in Version 4.0
+
+Version 4.0 uses the same three sensor readings as Version 3.0 — **station pressure (kPa), air temperature (°C) and relative humidity (%)** at the latest hour and 1, 3, 6, 12, 24, 48 and 72 hours before it — and returns the same JSON fields, plus new precipitation chances.
+
+- **74 years of training data.** The model was trained on hourly observations from Montréal–Trudeau airport from January 1953 to December 9, 2026: Environment and Climate Change Canada stations 5415 (1953–2013) and 51157 (2013 onward), about 648,000 hours. Version 3.0 used January 2023 – November 2026 (about 34,000 hours).
+- **Temperature.** One ridge regression per issue hour (24 models, each trained on a 7-hour window around that hour) is blended with one all-hours regression. Gradient-boosted corrections then adjust hours 1–36 and tomorrow's low and high. An extra input, decades since 2000, lets the model account for Montréal's warming since the 1950s.
+- **Daily highs** are now learned directly from observed calendar-day maxima, like the lows.
+- **Humidity and pressure** for the next 12 hours come from new ridge regressions.
+- **Precipitation chance (new).** Gradient-boosted classifiers trained on ECCC weather reports give a probability of precipitation for each of the next 12 hours, for the next 12 hours as a whole, and for each of the next three calendar days.
+- **Sky descriptions.** The four French labels are unchanged. They now come from trained models instead of the humidity/pressure rule: an hour reads "Risque de précipitations" when its precipitation chance is at least 35% (a day: at least 60%); otherwise the most likely cloud class picks "Possiblement dégagé", "Partiellement nuageux" or "Nuageux".
+
+Version 3.0 is untouched in `pi/` and `weather_model_v3/`, so switching back only means importing the old folder.
+
+## Results
+
+### New observations that neither model had seen
+
+Version 3.0 is scored with its shipped weights (training labels before September 1, 2026). Version 4.0 was refit with labels before November 11, 2026 and scored on the following four weeks, November 11 – December 9, 2026: 411 hourly issue times with complete 96-hour targets. Errors are mean absolute errors in °C.
+
+| Forecast | Version 3.0 | Version 4.0 |
+|---|---:|---:|
+| Hours 1–12 | 1.36 | 1.27 |
+| Hours 1–24 | 1.90 | 1.74 |
+| Hours 25–48 | 3.24 | 3.01 |
+| Hours 49–72 | 4.15 | 4.04 |
+| Tomorrow low / high | 1.94 / 3.34 | 1.57 / 2.91 |
+| Second calendar day low / high | 2.30 / 5.03 | 2.41 / 4.22 |
+| Third calendar day low / high | 2.76 / 5.70 | 2.91 / 5.27 |
+
+In the same period, the old sky rule flagged precipitation in 15% of the hours that had it (critical success index 0.13). Version 4.0's label caught 90%, with 33% of its warnings false (critical success index 0.62). The precipitation chance for the next 12 hours separated wet from dry periods with an area under the ROC curve of 0.98. Cloud class accuracy over the next 12 hours rose from 36% to 46%, and pressure error fell from 0.21 to 0.19 kPa. Humidity error stayed at 7.2 percentage points.
+
+Four early-winter weeks are a small sample and forecast windows overlap, so treat this table as a check on the shipped model rather than a precise score. Lows on days two and three were about 0.1 °C worse in this window.
+
+### A full year of seasons (November 2025 – November 2026)
+
+Both recipes were refit before each quarter of the test year and scored on that quarter: Version 3.0 on its own 2023-onward record, as designed, and Version 4.0 on everything before the quarter. Temperature only; 8,473 hourly issue times.
+
+| Forecast | Version 3.0 | Version 4.0 |
+|---|---:|---:|
+| Hours 1–12 | 1.50 | 1.36 |
+| Hours 1–24 | 2.03 | 1.87 |
+| Hours 25–48 | 3.25 | 3.01 |
+| Hours 49–72 | 3.51 | 3.24 |
+| Tomorrow low / high | 2.34 / 2.86 | 2.16 / 2.61 |
+| Second calendar day low / high | 3.04 / 3.39 | 2.86 / 3.14 |
+| Third calendar day low / high | 3.24 / 3.47 | 2.95 / 3.25 |
+
+Every row improved by 6–9%. An earlier version of the model was also checked once on this year, so the four fresh weeks above remain the cleaner test.
+
+### How the model was chosen
+
+Choices were made on four validation quarters from November 2024 to November 2025, each refit with labels before the quarter. Checked and not adopted:
+
+- **Separate models by season** were worse beyond one day when tested on the 2023–2026 record alone.
+- **A neural network** (two hidden layers of 256) beat ridge for hours 1–12 but was worse after 24 hours; the boosted corrections did better at short range.
+- **Boosted corrections beyond 36 hours** made hours 49–72 and the day-three extremes slightly worse, so they fade out between hours 36 and 48.
+- **Rain chances for days two and three** have little skill beyond the long-term monthly average, so the published value is halfway between the model and that average.
+
+## Run on the Pi
+
+Copy the **weather_model_v4** folder to the Pi. The runtime uses Python 3.8+ and only the standard library.
+
+```sh
+scp -r weather_model_v4 admin@meteo.local:~/weather-model-v4
+ssh admin@meteo.local
+cd ~/weather-model-v4
+free -m
+python3 forecast.py example_input.csv
+python3 check_memory.py
+```
+
+The example replays the airport readings ending December 9, 2026 at 23:00 fixed UTC−5; its output is in `example_forecast.json`. For a live sensor CSV use `python3 forecast.py sensor_hourly.csv --live`.
+
+The weights file is 6.3 MB (Version 3.0: 70 KB) because it holds 16,200 small decision trees. On an x86-64 Linux computer with Python 3.13, loading took 35 ms, one forecast took 9 ms and the process peaked at 23.7 MiB of resident memory. A Raspberry Pi will be several times slower; run `check_memory.py` on the Pi to measure it with the normal web and sensor services running.
+
+`upgrade_v4/train_v4.py` checks the export on 424 random issue times covering all 24 hours: the standard-library runtime matches the NumPy/LightGBM pipeline to within 2×10⁻⁸ °C for hourly temperatures and 2×10⁻⁸ for probabilities (published daily values differ only by their rounding to 0.1 °C). The same output comes back whether the app passes all 73 hourly rows or only the eight required ones.
+
+## Connect the website
+
+Nothing changes for the Flask route except the import:
+
+```python
+from weather_model_v4.forecast import load_model, forecast
+```
+
+The input rules are the same as Version 3.0 (see below). The JSON keeps every Version 3.0 field and adds:
+
+- `model_version` (`"4.0"`) and `precip_probability_next_12h_pct` at the top level
+- `precip_probability_pct` on each of the 12 hourly entries and each of the 3 daily entries
+
+Load the weights once per worker; loading takes longer than a forecast.
+
+## Retrain
+
+```sh
+pip install -r upgrade_v4/requirements.txt
+python upgrade_v4/train_v4.py            # fit on everything, export, verify the runtime (~10 min)
+python upgrade_v4/eval_big.py fresh      # shipped v3 vs v4 on data after Nov 11, 2026
+python upgrade_v4/eval_big.py testT      # rolling test year, temperature, v3 recipe vs v4
+```
+
+The hourly archive is `data/CART484-Montreal-hourly-1949-2026.zip`, downloaded from ECCC with `data/download_weather.py` (run it next to a copy of `raw/2023-01.csv`, which it uses as the column template). `train_v4.py` checks that the flattened trees reproduce LightGBM and that the standard-library runtime matches the NumPy pipeline on random issue times covering all 24 hours. Results are in `upgrade_v4/report_big_*.json` and `upgrade_v4/export_summary.json`.
+
+## Limits
+
+- The station has no wind, cloud or precipitation sensor, so skill drops quickly after the first day. Rain chances for days two and three are close to the monthly average.
+- All training data come from the airport. The BME680 on the device may read warmer in sun or near a wall, which no airport backtest can show.
+- Precipitation labels mean "precipitation reported in that hour or day", including flurries and drizzle; the model does not predict amounts.
+- The hourly label is a 35% threshold on the hourly chance, so it can switch back and forth when chances hover near 35%. The app can read out `precip_probability_pct` instead.
+
+---
+
+# Previous release — Version 3.0
 
 ## What's new in Version 3.0
 

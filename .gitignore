@@ -1,0 +1,3 @@
+__pycache__/
+data/hourly_1953_2026.npz
+upgrade_v4/fitted_v4.pkl
