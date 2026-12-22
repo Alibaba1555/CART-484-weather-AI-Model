@@ -1,0 +1,7 @@
+{
+ "trained_to": "2026-12-05T23",
+ "weights_mb": 9.2,
+ "max_diff_network_c": 0.0029251262618772422,
+ "max_diff_short_c": 7.461863081204001e-06,
+ "forecast_ms_median": 34.6
+}

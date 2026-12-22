@@ -1,4 +1,77 @@
-# CART 484 Accessible Weather Station — Version 4.0
+# CART 484 Accessible Weather Station — Version 5.0
+
+## What's new in Version 5.0
+
+Version 5.0 is still fully offline and uses the same three readings: **station pressure, air temperature and relative humidity**. The main change is reliability on the real device. Accuracy with a complete record improves only slightly.
+
+- **It forecasts as soon as the station is switched on.** Version 4.0 needed 72 hours of history. Version 5.0 starts from one reading and is close to full accuracy after 12 to 24 hours.
+- **An outage no longer stops the forecast.** Missing hours are filled in, for gaps of up to 24 hours. In Version 4.0 one missing required hour switched the model off.
+- **Sensor calibration.** `calibration.json` removes a known temperature offset and corrects pressure for the elevation of the home.
+- **A small neural network** is averaged with Version 4.0. It also reads the other hours of the last three days and averages of up to 30 days (the app supplies 14 days).
+
+## Results
+
+Test year: November 11, 2025 to November 10, 2026, Montréal–Trudeau airport. Both models were fitted only on earlier data. Mean absolute error in °C, 8,473 issue times; the interval is a 95% weekly block bootstrap.
+
+| Forecast | Version 4.0 | Version 5.0 | Improvement (95% interval) |
+|---|---:|---:|---:|
+| Hours 1–12 | 1.36 | 1.35 | 0.6% (0.2 to 1.0) |
+| Hours 1–24 | 1.87 | 1.85 | 0.9% (0.5 to 1.3) |
+| Hours 25–48 | 3.00 | 2.97 | 0.9% (0.2 to 1.6) |
+| Hours 49–72 | 3.24 | 3.25 | none (−1.2 to 0.8) |
+| Tomorrow low / high | 2.15 / 2.61 | 2.13 / 2.58 | 1.1% / 0.9% |
+
+Short history and outages, on 446 issue times from the same year. Version 4.0 gives no forecast in the switched-on, short-history and outage rows.
+
+| Situation | Hours 1–12 | Hours 25–48 |
+|---|---:|---:|
+| Complete record | 1.38 | 2.99 |
+| Just switched on, one reading | 1.53 | 3.13 |
+| 1 hour of history | 1.44 | 3.09 |
+| 12 hours of history | 1.41 | 3.06 |
+| 24 hours of history | 1.39 | 3.02 |
+| 3-hour outage that ended 1 hour ago | 1.38 | 3.00 |
+| 12-hour outage that ended 1 hour ago | 1.43 | 3.03 |
+| Sensor reads 2 °C too warm, not calibrated | 2.02 | 3.17 |
+
+Precipitation chances are the Version 4.0 models. On the test year they matched what happened: for example, when the chance for the next 12 hours was about 70%, precipitation occurred 70% of the time.
+
+More accuracy from these three sensors is unlikely. Larger networks, 206 more inputs and richer rain models were tested and gained about 1% or less. See `upgrade_v5/report_v5_test_year.json`.
+
+## Calibrate the station
+
+A sensor that reads 2 °C too warm raises the 12-hour error from 1.38 to 2.02 °C, so this matters more than the model.
+
+1. Place a reliable thermometer beside the station outdoors, in the shade, for at least a day.
+2. Compare several readings, including at night. Offset = station minus thermometer.
+3. Copy `calibration.example.json` to `calibration.json` in `weather_model_v5/` and set `temperature_offset_c` (for example `2.0` if the station reads 2 °C too warm) and `elevation_m` (height of the station above sea level).
+
+Calibration changes the forecast only. The current readings shown and spoken by the station are not changed.
+
+## Run on the Pi
+
+```sh
+cd weather_model_v5
+python3 forecast.py example_input.csv
+python3 check_memory.py
+```
+
+Python 3.8+, standard library only. The weights file is 9.2 MB. On an x86-64 computer the process peaked at 27.4 MiB and one forecast took about 25 ms (Version 4.0: 23.7 MiB, 9 ms). The Pi has not been measured.
+
+`forecast(rows, model, reference_time, calibration)` accepts any hourly rows, up to 30 days. The JSON keeps every Version 4.0 field and adds `history_hours`, `filled_hours` and `mode`.
+
+## Retrain
+
+```sh
+pip install -r upgrade_v4/requirements.txt
+python upgrade_v5/train_v5.py
+```
+
+Version 5.0 reuses the Version 4.0 weights file, so keep `weather_model_v4/`.
+
+---
+
+# Previous release — Version 4.0
 
 ## What's new in Version 4.0
 
